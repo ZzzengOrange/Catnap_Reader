@@ -1,0 +1,20 @@
+# build_runner 配置。
+#
+# 第 3 章本身不依赖本文件：没有它，isar_generator 也能正常生成 book.g.dart。
+# 这里提前把「生成器不该碰的目录」占好位，避免第 6/7 章引入 riverpod_generator
+# 与 flutter_rust_bridge 后出现 “Conflicting outputs” 或对生成代码重复分析。
+#
+# 规则：一个输出文件只能由一个 builder 生成，两个 builder 争同一个
+# *.g.dart 时 build_runner 会直接拒绝执行。
+targets:
+  $default:
+    builders:
+      isar_generator:
+        generate_for:
+          exclude:
+            - lib/src/rust/**
+
+      riverpod_generator:
+        generate_for:
+          exclude:
+            - lib/src/rust/**

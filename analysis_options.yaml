@@ -9,6 +9,15 @@
 # packages, and plugins designed to encourage good coding practices.
 include: package:flutter_lints/flutter.yaml
 
+analyzer:
+  # 代码生成物不参与静态检查。
+  # 理由：*.g.dart 由 build_runner 生成，其中的告警（例如 Isar 3.1 在
+  # 新分析器下触发的 experimental_member_use）无法在源文件里修复，
+  # 手改生成文件又会被下一次 build_runner 覆盖。
+  # 真正需要修的告警请改源文件（book.dart）后重新生成。
+  exclude:
+    - "**/*.g.dart"
+
 linter:
   # The lint rules applied to this project can be customized in the
   # section below to disable rules from the `package:flutter_lints/flutter.yaml`
