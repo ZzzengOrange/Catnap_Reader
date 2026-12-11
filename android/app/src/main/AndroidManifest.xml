@@ -1,4 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 第 6 章：WebView 的 baseUrl 是 https://reader.local/...，
+         章节里的 <img>/CSS 请求会走网络层。没有这条权限，release 包里
+         这些请求会直接被拦掉（debug 包的 manifest 由 Flutter 自动加过）。 -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+
+    <!-- 第 15 章：Android 9 及以下的"写公共 Downloads"兜底。
+         Android 10+ 走 MediaStore，不需要任何存储权限，
+         所以用 maxSdkVersion 把权限限制在老系统上。 -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28"/>
     <application
         android:label="catnap"
         android:name="${applicationName}"
@@ -24,12 +35,58 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+
+            <!-- 第 14 章 · 步骤 8 ②：文件管理器「打开方式」。
+                 当系统把 .epub 的 MIME 识别为 application/epub+zip 时命中这一组。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:mimeType="application/epub+zip"/>
+            </intent-filter>
+
+            <!-- 第 14 章 · 步骤 8 ③：兜底。
+                 MimeTypeMap 在不同 ROM 上可能把 .epub 映射成 application/octet-stream
+                 或直接返回 null，那时 ② 不会命中，只能靠路径后缀匹配。
+                 注意：Android 的 pathPattern 里 `.*` 不匹配 `/`（不是标准正则），
+                 所以「含点目录」有几层就要写几条。这里覆盖到 3 层。
+                 同一个 <intent-filter> 内：不同属性是「与」，同属性多值是「或」。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+                <data android:host="*"/>
+                <data android:mimeType="*/*"/>
+                <data android:pathPattern=".*\\.epub"/>
+                <data android:pathPattern=".*\\..*\\.epub"/>
+                <data android:pathPattern=".*\\..*\\..*\\.epub"/>
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.epub"/>
+            </intent-filter>
+
+            <!-- 第 14 章 · 步骤 8 ④：从别的 App「分享到」。
+                 数据不在 getData()，而在 EXTRA_STREAM 里，原生侧要分别取。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/epub+zip"/>
+            </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+            <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and
@@ -40,6 +97,26 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+
+        <!-- 第 12 章：url_launcher 在 Android 11+ 需要显式声明要查询的 scheme，
+             否则 canLaunchUrl() 永远返回 false（表现为「点外链提示打不开」）。
+             这里只声明阅读器真正会遇到的几类。 -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="http" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="mailto" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+            <data android:scheme="tel" />
         </intent>
     </queries>
 </manifest>

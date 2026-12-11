@@ -3,10 +3,6 @@ import 'package:isar/isar.dart';
 import '../domain/book.dart';
 
 /// 书架的排序方式。
-///
-/// 每一个值背后都对应一个**真实的查询策略**，不是随便列出来的：
-/// - [recentlyAdded] / [recentlyRead] / [progress] 走数据库索引排序
-/// - [titleAsc] 等走内存排序（因为 String 索引是 hash 类型，排不了）
 enum BookSortBy {
   titleAsc,
   titleDesc,
@@ -18,54 +14,33 @@ enum BookSortBy {
 }
 
 /// `Book` 表的读写入口。
-///
-/// 设计约定：
-/// - **所有查询都在这里**，页面不许直接碰 `Isar`。
-///   这样将来换 ORM / 加缓存 / 加日志，只改这一个文件。
-/// - 对外只暴露领域对象（`Book`），不暴露 Isar 的 `QueryBuilder`。
 class BookRepository {
   final Isar _isar;
 
   // Dart 3.12 支持「私有命名初始化形参」：字段名 `_isar`，对外仍写作 `isar:`。
-  // 这样既保住封装（外部拿不到 Isar），又不用写 `: _isar = isar` 那句样板，
-  // 顺带消掉 prefer_initializing_formals 告警。
   BookRepository({required this._isar});
 
-  // ==================== 查询 ====================
+  // 查询
 
   /// 所有未删除的书，按导入时间倒序（最新在前）。
   Future<List<Book>> getAllBooks() async {
     return await _isar.books
-        .filter() // ← 用 filter 而不是 where，理由见 §4.5
+        .filter() // 用 filter 而不是 where
         .isDeletedEqualTo(false)
         .sortByCreatedAtDesc()
         .findAll();
   }
 
   /// 按条件排序 + 可选分类过滤。
-  ///
-  /// [sortBy] 排序方式；[includeDeleted] 是否包含软删除的书。
   Future<List<Book>> getBooksSorted({
     BookSortBy sortBy = BookSortBy.recentlyAdded,
     bool includeDeleted = false,
   }) async {
-    // ★ 为什么每个分支都从 `_isar.books.filter()` / `.where()` 重新起链，
-    //   而不是先把 builder 存进一个变量再分支赋值？
-    //
-    //   因为 Isar 的 QueryBuilder 是「类型状态机」：
-    //   `sortByXxx()` 只声明在 `QueryBuilder<Book, Book, QSortBy>` 上，
-    //   而 `.filter()` 返回的第三类型参数是 `QFilterCondition` —— 它
-    //   **不**实现 `QSortBy`；只有 `.isDeletedEqualTo()` 这类条件方法返回的
-    //   `QAfterFilterCondition` 才实现（见 isar 的 query_builder.dart）。
-    //   一旦写成 `var query = ...filter()`，静态类型就钉死在 QFilterCondition，
-    //   即使分支里赋回了更具体的类型，类型收窄也丢失了 → 编译报
-    //   「The method 'sortByCreatedAtDesc' isn't defined for the type 'QueryBuilder'」。
     switch (sortBy) {
       // ── 走索引排序的三条：直接交给数据库 ──
       case BookSortBy.recentlyAdded:
         return includeDeleted
-            // includeDeleted 时没有过滤条件，用 `.where().anyCreatedAt()`
-            // 打开「可排序」状态（createdAt 有索引，成本很低）。
+            // includeDeleted 时没有过滤条件，用 `.where().anyCreatedAt()` 打开「可排序」状态（createdAt 有索引，成本很低）。
             ? await _isar.books
                 .where()
                 .anyCreatedAt()
@@ -79,8 +54,6 @@ class BookRepository {
 
       case BookSortBy.recentlyRead:
         // lastOpenedDate 可能为 null（从没打开过）。
-        // 走索引时按 lastOpenedDate 扫，天然只命中非 null 的记录；
-        // 有 isDeleted 过滤时再显式排除 null。
         return includeDeleted
             ? await _isar.books
                 .where()
@@ -137,7 +110,7 @@ class BookRepository {
     return await _isar.books.get(id);
   }
 
-  /// 按身份（哈希）查 —— **最常用的一个方法**
+  /// 按身份（哈希）查 —— 最常用的一个方法
   Future<Book?> getBookByHash(String fileHash) async {
     return await _isar.books.where().fileHashEqualTo(fileHash).findFirst();
   }
@@ -180,21 +153,15 @@ class BookRepository {
         .findAll();
   }
 
-  /// 未删除书籍的全部哈希（第 12 章清理孤儿文件用）
-  Future<Set<String>> getAllNotDeletedFileHashes() async {
-    final books = await _isar.books
-        .where()
-        .isDeletedEqualTo(false)
-        .findAll();
+  /// 获取数据库中所有记录的 fileHash（包含软删除）。
+  Future<Set<String>> getAllFileHashesIncludingSoftDeleted() async {
+    // 这里刻意不加 isDeletedEqualTo 过滤。
+    final books = await _isar.books.where().findAll();
     return books.map((b) => b.fileHash).toSet();
   }
 
-  // ==================== 写入 ====================
+  // 写入
 
-  /// 新增或更新一本书，返回主键。
-  ///
-  /// 同一个 `fileHash` 只会有一条记录 —— 因为 `@Index(unique: true)`。
-  /// 但注意：**唯一索引不会自动去重**，它只会「拒绝重复」。
   Future<Id> saveBook(Book book) async {
     return await _isar.writeTxn(() async {
       return await _isar.books.put(book);
@@ -216,7 +183,6 @@ class BookRepository {
   }
 
   /// 软删除：只打标记，保留记录和文件。
-  /// 用途：① 用户可以「撤销删除」 ② 删除文件失败时不至于丢数据
   Future<void> softDeleteBook(Id id) async {
     await _isar.writeTxn(() async {
       final book = await _isar.books.get(id);
@@ -240,7 +206,7 @@ class BookRepository {
     });
   }
 
-  /// 保存阅读进度（第 9 章会频繁调用）
+  /// 保存阅读进度
   Future<void> updateProgress({
     required Id bookId,
     required int currentChapterIndex,
@@ -281,11 +247,12 @@ class BookRepository {
     );
   }
 
-  /// 更新元数据（第 5 章导入完成后回填封面路径等）
+  /// 更新元数据
   Future<void> updateMetadata({
     required Id bookId,
     String? title,
     String? author,
+    String? description,
     String? coverPath,
     String? filePath,
     int? totalChapters,
@@ -297,6 +264,7 @@ class BookRepository {
 
       if (title != null) book.title = title;
       if (author != null) book.author = author;
+      if (description != null) book.description = description;
       if (coverPath != null) book.coverPath = coverPath;
       if (filePath != null) book.filePath = filePath;
       if (totalChapters != null) book.totalChapters = totalChapters;
@@ -307,7 +275,7 @@ class BookRepository {
     });
   }
 
-  /// 清空整张表（开发调试用；上线前删掉这个方法或加 kDebugMode 判断）
+  /// 清空整张表（开发调试用；
   Future<void> clearAll() async {
     await _isar.writeTxn(() async {
       await _isar.books.clear();

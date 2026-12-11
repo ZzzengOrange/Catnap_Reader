@@ -1,18 +1,10 @@
 import 'package:flutter/material.dart';
 
 /// 全局轻提示服务。
-///
-/// 它最大的特点是：**不依赖 BuildContext**。
-/// 所以你能在 router 的 redirect、异步回调、Future 的 then 里直接调用它。
-///
-/// 代价是它需要一个「全局 Navigator 钥匙」——见下面的 navigatorKey。
 class ToastService {
   ToastService._();
 
   /// 全局 Navigator key。
-  ///
-  /// ★ 这个 key **必须**和 GoRouter 用的是同一个（本章步骤 8 会接上）。
-  /// 否则 `currentState` 为 null，Toast 全部静默失效——不报错，只是不显示。
   static final GlobalKey<NavigatorState> navigatorKey =
       GlobalKey<NavigatorState>();
 
@@ -26,11 +18,9 @@ class ToastService {
 
   static void _show(String message, Color accent) {
     // 通过 navigatorKey 拿到 Navigator，再拿它的 Overlay。
-    // Overlay 是「最上层画布」，UI 树上任何位置的 Widget 都盖不住它。
     final overlay = navigatorKey.currentState?.overlay;
     if (overlay == null) {
       // 第一帧之前调用会走到这里：此时 Navigator 还没建好。
-      // 真实项目里要处理这种情况，本章先打印出来提醒自己。
       debugPrint('Toast（还没有 Overlay，被丢弃）: $message');
       return;
     }

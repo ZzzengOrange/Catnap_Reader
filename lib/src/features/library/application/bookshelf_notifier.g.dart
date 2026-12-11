@@ -10,13 +10,6 @@ String _$bookshelfNotifierHash() => r'605eb83e2d2ea0af12c57840ae9b1bf697460b31';
 
 /// 书架的状态管理器。
 ///
-/// 命名规则（★ 必须记住）：
-/// - 类名 `BookshelfNotifier`
-/// - 必须 extends `_$BookshelfNotifier`（下划线 + 美元符号 + 类名）
-/// - 必须实现 `build()`
-/// - `build()` 的返回类型决定了 provider 的类型（这里是 `Future<BookshelfState>`
-///   → 生成 `AutoDisposeAsyncNotifierProvider`）
-///
 /// Copied from [BookshelfNotifier].
 @ProviderFor(BookshelfNotifier)
 final bookshelfNotifierProvider = AutoDisposeAsyncNotifierProvider<

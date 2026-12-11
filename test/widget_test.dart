@@ -17,7 +17,6 @@ void main() {
 
     // 主键交给 Isar 自增
     expect(book.id, Isar.autoIncrement);
-    // 新书默认未删除、未读完、进度为 0、从第 0 章开始
     expect(book.isDeleted, isFalse);
     expect(book.isFinished, isFalse);
     expect(book.readingProgress, 0.0);

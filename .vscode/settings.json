@@ -1,7 +1,19 @@
 {
     "code-runner.executorMap": {
         "javascript": "node",
-        "python": "python",
-        "dart": "flutter run -d chrome",
-    }
+        "python": "python"
+    },
+    "terminal.integrated.profiles.windows": {
+        "PowerShell + 日志": {
+            "path": "powershell.exe",
+            "args": [
+                "-NoExit",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/scripts/start-log.ps1"
+            ]
+        }
+    },
+    "terminal.integrated.defaultProfile.windows": "PowerShell + 日志"
 }

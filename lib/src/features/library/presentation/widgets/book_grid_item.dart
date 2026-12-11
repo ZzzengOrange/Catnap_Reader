@@ -7,11 +7,6 @@ import '../../application/bookshelf_notifier.dart';
 import '../../domain/book.dart';
 
 /// 书架网格里的单个书籍卡片。
-///
-/// ★ 它是一个 ConsumerWidget —— 因为它需要在 onTap 里
-///   `ref.read(...)` 调 notifier 的方法。
-///   注意：它**不 watch 任何 provider**，所以书架状态变化时
-///   它只在父级传入的参数变化时才重建。这是「精准重建」的关键。
 class BookGridItem extends ConsumerWidget {
   final Book book;
   final bool isSelectionMode;
@@ -49,7 +44,7 @@ class BookGridItem extends ConsumerWidget {
     );
   }
 
-  // ==================== 宽松模式：封面 + 书名 + 作者 + 进度条 ====================
+  // 宽松模式：封面 + 书名 + 作者 + 进度条
 
   Widget _buildRelaxed(BuildContext context) {
     return Column(
@@ -92,7 +87,6 @@ class BookGridItem extends ConsumerWidget {
         ),
         const SizedBox(height: 4),
 
-        // 作者
         if (book.author.isNotEmpty)
           Text(
             book.author,
@@ -120,7 +114,7 @@ class BookGridItem extends ConsumerWidget {
     );
   }
 
-  // ==================== 紧凑模式：只有封面 + 书名渐变叠层 ====================
+  // 紧凑模式：只有封面 + 书名渐变叠层
 
   Widget _buildCompact(BuildContext context) {
     return Stack(
@@ -131,7 +125,7 @@ class BookGridItem extends ConsumerWidget {
           radius: BorderRadius.circular(6),
         ),
 
-        // 底部渐变 + 书名
+        // 底部渐变 + 书名。
         Positioned(
           bottom: 0,
           left: 0,
@@ -174,8 +168,10 @@ class BookGridItem extends ConsumerWidget {
               child: Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                color:
-                    Theme.of(context).colorScheme.shadow.withValues(alpha: 0.8),
+                color: Theme.of(context)
+                    .colorScheme
+                    .shadow
+                    .withValues(alpha: 0.8),
                 child: Text(
                   '${(book.readingProgress * 100).toStringAsFixed(0)}%',
                   style: const TextStyle(
@@ -204,7 +200,7 @@ class BookGridItem extends ConsumerWidget {
     );
   }
 
-  // ==================== 勾选圆点 ====================
+  // 勾选圆点
 
   Widget _buildCheckbox(BuildContext context) {
     return Container(
@@ -232,19 +228,16 @@ class BookGridItem extends ConsumerWidget {
     );
   }
 
-  // ==================== 点击：本章的关键交互 ====================
+  // 点击：关键交互
 
   void _handleTap(BuildContext context, WidgetRef ref) {
     if (isSelectionMode) {
       // 多选模式下点一下 = 切换选中，不跳转
       ref.read(bookshelfNotifierProvider.notifier).toggleItemSelection(book);
     } else {
-      // ★ 三行关键代码：
-      //   ① ref.read（不是 watch）——只取「动作发起者」，不订阅重建
-      //   ② extra: book —— 详情页可以秒出画面，同时后台按 hash 查最新
-      //   ③ then(...) —— 从详情页回来静默刷新（可能改了书名）
       final notifier = ref.read(bookshelfNotifierProvider.notifier);
       context.push('/book/${book.fileHash}', extra: book).then((_) {
+        // 从详情页回来 → 静默刷新
         notifier.reloadQuietly();
       });
     }

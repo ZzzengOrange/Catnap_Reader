@@ -1,18 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/file_handling/external_open_handler.dart';
 import 'core/router/app_router.dart';
 
 /// 应用的根 Widget：负责主题和路由。
-///
-/// 它从 `StatelessWidget` 变成 `ConsumerWidget` —— 因为它要 watch 路由 provider。
-/// `main.dart` 只负责"启动"，不负责"长什么样"。
 class EpubReaderApp extends ConsumerWidget {
   const EpubReaderApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // ★ 从 provider 拿 router（原来是直接引用顶层变量 appRouter）
+    // 从 provider 拿 router（原来是直接引用顶层变量 appRouter）
     final router = ref.watch(appRouterProvider);
 
     return MaterialApp.router(
@@ -23,8 +21,10 @@ class EpubReaderApp extends ConsumerWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF7B9CAE)),
         scaffoldBackgroundColor: const Color(0xFFFCFCFA),
       ),
-      // ★ 唯一的改动：routerConfig: 从顶层变量换成 provider 里取
+      // 放在 builder 里：位于 Navigator 之上，所有页面都能收到外部打开事件。
       routerConfig: router,
+      builder: (context, child) =>
+          ExternalOpenHandler(child: child ?? const SizedBox.shrink()),
     );
   }
 }

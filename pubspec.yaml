@@ -48,6 +48,48 @@ dependencies:
 
   shared_preferences: ^2.5.4
 
+  # 文件选择（内部走 Android SAF 文档选择器，不需要存储权限）
+  file_picker: ^13.4.0
+
+  # 文件与哈希
+  crypto: ^3.0.7 # SHA-256
+  path: ^1.9.1 # 跨平台路径拼接 / 取文件名
+
+  # EPUB 解析（EPUB 就是一个 ZIP + 一堆 XML）
+  archive: ^4.0.7
+  xml: ^6.6.1
+
+  # 第 6 章新增：用系统 WebView 渲染章节 HTML。
+  # 为什么不用 Flutter 原生文本控件：EPUB 正文里的 CSS / 表格 / ruby 注音 /
+  # float 排版全都要自己实现，等于重写一个浏览器（见第 6 章 §3.1）。
+  flutter_inappwebview: ^6.1.5
+
+  # 第 7 章新增：Either / left / right。
+  # 第 13 章的 EpubStreamService 用它表达「要么失败、要么拿到字节」，
+  # 让调用方无法忽略失败分支（返回值是 Either 时，取数据必须先 fold）。
+  fpdart: ^1.1.0
+
+  # 第 7 章新增：FRB 运行时。
+  # 版本必须和 rust/Cargo.toml、codegen 三方完全一致（2.11.1），
+  # 否则 RustLib.init() 校验失败、App 启动即崩（本章 E5）。
+  flutter_rust_bridge: 2.11.1
+
+  # 第 7 章新增：rust_builder 是一个本地 FFI 插件（cargokit 胶水）。
+  # 有了它，Gradle / CocoaPods / CMake 构建时会顺带跑 cargo build，
+  # 把 .so 编出来并塞进 APK —— 你不用手写任何交叉编译命令。
+  catnap_rust:
+    path: rust_builder
+
+  # 第 12 章新增：把脚注 HTML 片段渲染成 Flutter widget。
+  # 为什么不塞一个小 WebView：启动几百毫秒、内存翻倍，弹窗关掉还要销毁，
+  # 一页开一个很容易 OOM。这个库纯 Dart 解析成 Text/Image/Column，几毫秒。
+  flutter_widget_from_html_core: ^0.17.2
+
+  # 第 12 章新增：用系统浏览器打开外部链接。
+  # 必须配 LaunchMode.externalApplication，否则可能被 Custom Tab 接管，
+  # 用户会觉得"没跳出去"。
+  url_launcher: ^6.3.2
+
 
 
 dev_dependencies:

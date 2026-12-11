@@ -1,0 +1,262 @@
+name: Release
+
+# 触发方式：
+#   - 推 v* 的 tag（如 v1.0.0 / v1.2.3-pre.1）→ 构建 + 验签 + 创建 Release
+#   - 手动 workflow_dispatch → 只构建 + 验签，不创建 Release（用于首次演练）
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+# 创建 Release 必需。新仓库的 GITHUB_TOKEN 默认只读，
+# 少了这一行会在"构建全部成功之后"才报 Resource not accessible by integration。
+permissions:
+  contents: write
+
+env:
+  # ★ 必须与本地 flutter --version 一致：compileSdk / ndkVersion 由它决定。
+  FLUTTER_VERSION: '3.44.2'
+  # ★ 必须与 flutter.ndkVersion 一致（Flutter 3.44.2 → 28.2.13676358）。
+  NDK_VERSION: '28.2.13676358'
+  EXPECTED_PACKAGE: 'com.zeng0range.catnap'
+  # ★ 发布证书指纹（SHA-256，小写无冒号）。证书是公开信息，
+  #   硬编码在这里是安全的；机密只有 upload-keystore.jks 里的私钥。
+  EXPECTED_CERT_SHA256: '2ffe9eb30c92fcd845b0669dc18b98f62fa8a2b64c52b5b62042944c478a4802'
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build & Verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # runner 只有 14G 磁盘，Flutter + NDK + Rust 三架构很容易顶满。
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost \
+                      /opt/hostedtoolcache/CodeQL \
+                      /usr/local/lib/android/sdk/system-images || true
+          df -h /
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.44.2'
+          cache: true
+
+      # Rust 交叉编译：cargokit 自己设 CC_/AR_/LINKER，
+      # 不需要 cargo-ndk（原教程那一步是纯浪费）。
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Install Android NDK
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ ! -d "$SDK/ndk/$NDK_VERSION" ]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION"
+          fi
+          ls "$SDK/ndk"
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      # 本地 gradle.properties 是 -Xmx8G + Metaspace 4G，runner 会 OOM。
+      # Properties 后出现的同名 key 覆盖前者，所以追加即可生效。
+      - name: Tune Gradle for CI
+        run: echo "org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=1G" >> android/gradle.properties
+
+      - name: Parse version from tag
+        id: ver
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" =~ ^v[0-9] ]]; then
+            VERSION="${TAG#v}"
+          else
+            # 手动演练：退回 pubspec.yaml 的 version
+            VERSION=$(sed -n 's/^version:[[:space:]]*//p' pubspec.yaml | sed 's/+.*//')
+            echo "::notice::非 tag 触发，使用 pubspec 版本 $VERSION"
+          fi
+
+          if [[ "$VERSION" == *-* ]]; then
+            BASE="${VERSION%%-*}"
+            PRE="${VERSION##*.}"
+            [[ "$PRE" =~ ^[0-9]+$ ]] || PRE=0
+          else
+            BASE="$VERSION"
+            PRE=999          # 正式版补 999，保证大于所有 pre
+          fi
+
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE"
+          MAJOR="${MAJOR:-0}"; MINOR="${MINOR:-0}"; PATCH="${PATCH:-0}"
+
+          # 先校验是纯数字，再统一转成十进制整数。
+          # ★ 这一步的 10# 不是可选的：bash 把 08 当八进制，
+          #   连 `(( MINOR > 99 ))` 这样的比较都会直接报
+          #   "value too great for base"，所以必须先把 "08" 变成 8。
+          for part in "$MAJOR" "$MINOR" "$PATCH" "$PRE"; do
+            if ! [[ "$part" =~ ^[0-9]+$ ]]; then
+              echo "::error::版本号含非数字段 '$part'（tag=$TAG）"
+              exit 1
+            fi
+          done
+          MAJOR=$(( 10#$MAJOR )); MINOR=$(( 10#$MINOR ))
+          PATCH=$(( 10#$PATCH )); PRE=$(( 10#$PRE ))
+
+          if (( MAJOR > 21 || MINOR > 99 || PATCH > 99 || PRE > 999 )); then
+            echo "::error::版本号超出编码范围（MAJOR<=21, MINOR<=99, PATCH<=99, pre<=999）"
+            exit 1
+          fi
+
+          CODE=$(( MAJOR * 100000000 + MINOR * 1000000 + PATCH * 10000 + PRE ))
+          echo "name=$BASE" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "versionName = $BASE / versionCode = $CODE"
+
+      - name: Restore signing material
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          # .jks 必须落在 android/app/（file(storeFile) 的基准是模块目录）
+          echo "$KEYSTORE_B64" | base64 --decode > android/app/upload-keystore.jks
+          # key.properties 必须落在 android/（rootProject.file 的基准是根工程）
+          # 用 printf 而不是 heredoc：口令里的 $ ! ` 不会被 shell 展开
+          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' \
+            "$STORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > android/key.properties
+          chmod 600 android/key.properties android/app/upload-keystore.jks
+          ls -l android/app/upload-keystore.jks
+
+      # 闸门 ①：构建之前先确认 Secrets 里是"发布用那把钥匙"。
+      # 传错了 30 秒内失败，而不是白跑 30 分钟。
+      - name: Assert keystore identity
+        env:
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          got=$(keytool -list -v -keystore android/app/upload-keystore.jks \
+                  -alias "$KEY_ALIAS" -storepass "$STORE_PASSWORD" \
+                | sed -En 's/.*SHA-?256: *//p' | tr -d ':' | tr 'A-Z' 'a-z' | head -1)
+          echo "keystore SHA-256: $got"
+          if [ "$got" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::keystore 指纹与预期不符 —— Secrets 里的不是发布用那把钥匙"
+            exit 1
+          fi
+
+      # 只出 split，不出 universal：两者的 versionCode 相差 2000，
+      # 混在一个 Release 里会让用户装到"降级包"。
+      - name: Build split APKs
+        run: |
+          set -euo pipefail
+          flutter build apk --release --split-per-abi \
+            --build-name="${{ steps.ver.outputs.name }}" \
+            --build-number="${{ steps.ver.outputs.code }}"
+
+      # 闸门 ②③：结构完整 + 签名指纹一致，任一不过就中断。
+      # 这替代了原来手动跑 apksigner 再肉眼比对指纹的那一步。
+      - name: Verify APKs
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER=$(ls -d "$SDK"/build-tools/*/apksigner | sort -V | tail -1)
+          AAPT2=$(ls -d "$SDK"/build-tools/*/aapt2 | sort -V | tail -1)
+          FAIL=0
+
+          for f in build/app/outputs/flutter-apk/app-*-release.apk; do
+            echo "──────── $(basename "$f")"
+
+            if ! unzip -l "$f" | grep -q 'AndroidManifest.xml'; then
+              echo "::error::$(basename "$f") 缺少 AndroidManifest.xml"
+              FAIL=1; continue
+            fi
+
+            pkg=$("$AAPT2" dump packagename "$f")
+            if [ "$pkg" != "$EXPECTED_PACKAGE" ]; then
+              echo "::error::包名不符: $pkg"; FAIL=1
+            fi
+
+            vc=$("$AAPT2" dump badging "$f" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
+            echo "  package=$pkg  versionCode=$vc"
+
+            if ! "$APKSIGNER" verify "$f"; then
+              echo "::error::$(basename "$f") 验签失败"; FAIL=1; continue
+            fi
+
+            got=$("$APKSIGNER" verify --print-certs "$f" \
+                  | sed -En 's/.*SHA-256 digest: *//p' | tr -d ':' | tr 'A-Z' 'a-z' | tail -1)
+            echo "  SHA-256=$got"
+            if [ "$got" != "$EXPECTED_CERT_SHA256" ]; then
+              echo "::error::$(basename "$f") 签名指纹不符"; FAIL=1
+            fi
+          done
+
+          [ "$FAIL" -eq 0 ] || { echo "::error::校验未通过，终止发布"; exit 1; }
+          echo "✅ 全部 APK 校验通过"
+
+      - name: Collect artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for f in build/app/outputs/flutter-apk/app-*-release.apk; do
+            abi=$(basename "$f" | sed -E 's/^app-(.*)-release\.apk$/\1/')
+            cp "$f" "dist/catnap-${GITHUB_REF_NAME}-${abi}.apk"
+          done
+          cd dist && sha256sum *.apk > SHA256SUMS.txt && ls -lh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-apks
+          path: dist/*
+          retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    # 只有 tag 触发才发布；手动演练只留 artifact。
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-apks
+          path: dist
+
+      - name: Show contents
+        run: ls -lh dist
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.apk
+            dist/SHA256SUMS.txt
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-pre') }}
+          draft: false

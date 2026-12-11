@@ -1,4 +1,8 @@
+import 'dart:io';
+
 import 'package:path_provider/path_provider.dart';
+
+import 'app_storage_constants.dart';
 
 /// App 私有目录的路径管理器。
 class AppStorage {
@@ -8,17 +12,27 @@ class AppStorage {
   static late String _tempPath;
   static late String _supportPath;
 
-  /// 文档目录：书和封面放这里。
-  /// **永远以 '/' 结尾**——这个约定很重要，见 §4.8。
+  /// 文档目录（永远以 '/' 结尾）
   static String get documentsPath => _documentsPath;
 
-  /// 临时目录：导入过程中的中转文件放这里，系统可以在需要时清掉。
+  /// 临时目录（永远以 '/' 结尾）
   static String get tempPath => _tempPath;
 
-  /// 支持目录：数据库、配置等辅助文件放这里。
+  /// 支持目录（永远以 '/' 结尾）
   static String get supportPath => _supportPath;
 
-  /// 必须在 runApp 之前 await 一次。
+  // 新增：绝对路径常量
+
+  /// 存放 EPUB 的目录，绝对路径，永远以 '/' 结尾。
+  static String get booksPath =>
+      '$_documentsPath${AppStorageConstants.booksDir}/';
+
+  /// 存放封面的目录，绝对路径，永远以 '/' 结尾。
+  static String get coversPath =>
+      '$_documentsPath${AppStorageConstants.coversDir}/';
+
+  // 初始化
+
   static Future<void> init() async {
     final docDir = await getApplicationDocumentsDirectory();
     _documentsPath = _withTrailingSlash(docDir.path);
@@ -30,7 +44,15 @@ class AppStorage {
     _supportPath = _withTrailingSlash(supportDir.path);
   }
 
-  /// 统一补上结尾斜杠，避免调用方一会儿拼一个、一会儿漏一个。
+  static Future<void> ensureDirs() async {
+    for (final path in [booksPath, coversPath]) {
+      final dir = Directory(path);
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+    }
+  }
+
   static String _withTrailingSlash(String path) {
     return path.endsWith('/') ? path : '$path/';
   }

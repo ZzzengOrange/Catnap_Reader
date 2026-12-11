@@ -1,0 +1,98 @@
+name: Device Regress
+
+# 真机回归：GitHub 托管 runner 没有设备，必须挂一台自托管 runner。
+# 前置：runner 已装 Flutter 3.44.2 / Android SDK / Python3，且 `adb devices` 能看到一台已解锁设备。
+# 触发：手动（workflow_dispatch），可指定长跑章数。
+on:
+  workflow_dispatch:
+    inputs:
+      chapters:
+        description: 'PSS 长跑章数'
+        required: false
+        default: '30'
+      book_x:
+        description: '书架目标书 X 坐标（默认 1149，第二格）'
+        required: false
+        default: '1149'
+      book_y:
+        description: '书架目标书 Y 坐标（默认 954）'
+        required: false
+        default: '954'
+
+concurrency:
+  group: device-regress
+  cancel-in-progress: false
+
+jobs:
+  android-device:
+    name: Android 真机
+    # ★ 自托管 runner 标签：必须同时具备 self-hosted 与 android
+    runs-on: [self-hosted, android]
+    timeout-minutes: 45
+    env:
+      ADB: adb
+      BOOK_X: ${{ inputs.book_x }}
+      BOOK_Y: ${{ inputs.book_y }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 环境自检
+        run: |
+          flutter --version
+          python --version
+          adb devices
+          adb shell getprop ro.build.version.release
+
+      - name: 构建并安装
+        run: |
+          flutter pub get
+          flutter build apk --debug --target-platform android-arm64
+          adb install -r build/app/outputs/flutter-apk/app-debug.apk
+
+      - name: 全量回归（9 项）
+        shell: bash
+        run: |
+          set -o pipefail
+          python tool/regress_234.py 2>&1 | tee regress.log
+
+      - name: PSS 长跑
+        shell: bash
+        run: |
+          set -o pipefail
+          python tool/soak_pss.py "${{ inputs.chapters }}" 2>&1 | tee soak.log
+
+      - name: 三档矩阵（A/B/C）
+        shell: bash
+        run: |
+          set -o pipefail
+          python tool/lowend_matrix.py --tiers A,B,C 2>&1 | tee matrix.log
+
+      - name: 图片章峰值
+        shell: bash
+        run: |
+          set -o pipefail
+          python tool/p2_image_peak.py 2>&1 | tee image_peak.log
+
+      - name: 渲染进程恢复
+        shell: bash
+        run: |
+          set -o pipefail
+          python tool/p2_recovery.py 2>&1 | tee recovery.log
+
+      - name: P2 总验收
+        shell: bash
+        run: python tool/p2_acceptance.py
+
+      - name: 归档结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: device-regress-${{ github.run_id }}
+          if-no-files-found: warn
+          path: |
+            regress.log
+            soak.log
+            matrix.log
+            image_peak.log
+            recovery.log
+            .backup/evidence/

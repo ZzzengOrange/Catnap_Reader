@@ -1,0 +1,83 @@
+name: CI
+
+# PR 与主干推送都跑：静态校验 + 单元/Widget 测试。
+# 不在 PR 上构建 APK：Rust + NDK 构建耗时 5–10 分钟，交给 release.yml（tag 触发）。
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # ★ 必须与本地 flutter --version 一致，否则 analyze/test 结果不可比。
+  FLUTTER_VERSION: '3.44.2'
+
+jobs:
+  static:
+    name: Analyze & Contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: 依赖
+        run: flutter pub get
+
+      - name: 静态分析
+        run: flutter analyze
+
+      # 纯 Dart 契约：不依赖 flutter_tester，失败能直接定位到某条规则
+      - name: Dart 契约校验
+        run: |
+          dart run tool/verify_epub_url.dart
+          dart run tool/verify_renderer_logic.dart
+          dart run tool/verify_reader_style.dart
+          dart run tool/verify_ch15_logic.dart
+          dart run tool/verify_probe_result.dart
+          dart run tool/verify_reader_metrics.dart
+
+      # JS 契约：校验父页控制器与旧链路脚本的结构/常量
+      - name: JS 契约校验
+        run: |
+          node tool/verify_frame_js.mjs
+          node tool/verify_reader_js.mjs
+          node tool/verify_probe_js.mjs
+
+  test:
+    name: Flutter Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: 依赖
+        run: flutter pub get
+
+      - name: 全量测试（183 例）
+        run: flutter test --reporter compact
