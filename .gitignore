@@ -43,3 +43,39 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Rust（第 7 章）：cargo new 在已有 git 仓库里不会生成 rust/.gitignore，
+# 所以 target/ 必须在这里挡住，否则 git add rust 会带进几百 MB 编译产物。
+/rust/target/
+
+# 签名材料（第 14 章）：绝不提交。
+# android/.gitignore 只管 android/ 之下，这里再兜一层全仓库路径。
+key.properties
+**/key.properties
+*.jks
+*.keystore
+**/*.jks
+**/*.keystore
+
+# keystore 的 base64 编码产物（第 14 章 CI 配置用，编完即删；这里兜一层，
+# 万一忘了删也不会被 git add 带走——它等价于明文私钥）。
+keystore.b64
+*.jks.b64
+
+# 迁移期间的本地补丁备份（git diff 导出物，不参与版本控制）
+.backup/
+
+# 终端会话日志（scripts/start-log.ps1 产物，可能含本机路径与敏感输出）
+logs/
+
+# 阶段性调研、改进计划与内部评审材料（含本机绝对路径、内部验收数据，仅本地参考，不入库）
+/2026-12-07-catnap-改进计划.md
+/FlClash-UI实现分析.md
+/UI-重绘评审与方向.md
+/UI搭建工具选型对比.md
+
+# Android 模块产物（Flutter 默认模板未覆盖，构建后会产生）
+/android/app/build/
+
+# AI 代理本地记忆（含本机路径与过程记录，非工程资产）
+.workbuddy/
